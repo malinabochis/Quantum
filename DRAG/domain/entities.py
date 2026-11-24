@@ -109,8 +109,12 @@ class Transmon:
 #     def TransmonPotential_FockBasis(self):
 #         EJ = self.EJ
 
+class TransmonHamiltonian:
+    def __init__(self, transmon = None, basis_size = 15): # TODO: check the optimal implicit value for basis_size
+        self.transmon = transmon
+        self.basis_size = basis_size
 
-    def UncoupledTransmonHamiltonianDia(self, EJ, EC, ng, basis_size=15): # basis size is |n> a.k.a. number of Cooper pairs relative to the ground state of the superconducting island
+    def UncoupledTransmon_Dia(self, EJ, EC, ng, basis_size=15): # basis size is |n> a.k.a. number of Cooper pairs relative to the ground state of the superconducting island
         """
         Constructs Transmon Hamiltonian using DIA sparse format.
 
@@ -119,13 +123,13 @@ class Transmon:
         ng: Offset charge
         basis_size: Dimension of the charge basis(n from -basis_size to +basis_size)
         """
-        n_basis = np.arange(-basis_size, basis_size + 1) # arrange creates an array that includes the left and excludes the right with default step 1
+        n_basis = np.arange(-basis_size, basis_size + 1)
         D = len(n_basis) # matrix dimension
 
         diag_main = 4 * EC * (n_basis - ng) ** 2 # Diagonal: Electrostatic energy 4 * Ec * (n - ng)^2 on [n, n]
 
         # Off-diagonal: Josephson energy -EJ/2 on [n-1, n], [n, n+1]
-        diag_off = np.full(D, -0.5 * EJ) # SciPy DIA necesită ca toate rândurile de date să aibă aceeași lungime D chiar dacă elementele de la capete vor fi ignorate pentru diagonalele secundare.
+        diag_off = np.full(D, -0.5 * EJ) # SciPy DIA necesită ca toate rândurile de date să aibă aceeași lungime D chiar dacă elementele de la capete vor fi ignorate pentru diagonalele secundare
 
         data = np.array([diag_off, diag_main, diag_off])
         offsets = np.array([-1, 0, 1])
@@ -159,6 +163,8 @@ class Pulse:
     @amplitude.setter
     def amplitude(self, value): self._amplitude = value
 
+# ----------------------------------------------------
+
     def Gaussian(self, t): # Gambetta 2011 eq 3.2 ref [35, 38]
         numerator = np.exp( - (t - self.tg * 0.5) ** 2 / (2 * (self.std_dev **2)) ) - np.exp( - self.tg ** 2 / (8 * (self.std_dev ** 2)) )
         denominator = np.sqrt(2 * np.pi * (self.std_dev ** 2)) * erf(self.tg / (np.sqrt(8) * self.std_dev)) - self.tg * np.exp( - self.tg ** 2 / (8 * (self.std_dev ** 2)) ) # erf from scipy.special
@@ -166,33 +172,5 @@ class Pulse:
         return omega_g
 
 
-std_dev = 1/3
-tg = 4 * std_dev
-amplitude = np.pi
-t = np.linspace(0, tg, 1000)
 
-pulse = Pulse(tg, std_dev, amplitude)
-omega_t = pulse.Gaussian(t)
 
-plt.figure(figsize=(9,9))
-plt.plot(t, omega_t)
-plt.show()
-
-def test_function():
-
-    std_dev = 1 / 3
-    tg = 4 * std_dev
-    amplitude = np.pi
-    t = np.linspace(0, tg, 1000)
-    pulse = Pulse(tg, std_dev, amplitude)
-    omega_t = pulse.Gaussian(t)
-
-    assert pulse.Gaussian(0) == 0
-    assert pulse.Gaussian(tg) == 0
-
-    area = simpson(omega_t, t)
-    theta = 2 * np.pi * area
-    assert  np.isclose(area, amplitude) # pulse area theorem
-
-    # a lot of other asserts needed, after more code is developed
-test_function()
