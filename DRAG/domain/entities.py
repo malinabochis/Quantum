@@ -1,10 +1,5 @@
-import matplotlib.pyplot as plt
 import numpy as np
-from anyio import sleep_until
-from fontTools.t1Lib import std_subrs
-from scipy.integrate import simpson
 from scipy.sparse import dia_matrix
-from dataclasses import dataclass
 from scipy.special import erf
 
 class Constant:
@@ -13,6 +8,9 @@ class Constant:
 
     @staticmethod
     def h_reduced(): return 6.62607015e-34 / (2 * np.pi)
+
+    @staticmethod
+    def h_natural_units(): return 1
 
     @staticmethod
     def e(): return 1.602176634e-19 # C
@@ -69,7 +67,7 @@ class Transmon:
         else:
             freq01 = self.exp_data.freq01
             EC = self.EC
-            return ((freq01 * Constant.h_reduced() + EC) ** 2) / (8 * EC)
+            return ((freq01 * Constant.h_natural_units() + EC) ** 2) / (8 * EC) # h_reduced has J*s units...
 
     @property
     def ng(self):
@@ -110,20 +108,20 @@ class Transmon:
 #         EJ = self.EJ
 
 class TransmonHamiltonian:
-    def __init__(self, transmon = None, basis_size = 15): # TODO: check the optimal implicit value for basis_size
+    def __init__(self, transmon = None, charge_basis_size = 15): # TODO: check the optimal implicit value for charge_basis_size
         self.transmon = transmon
-        self.basis_size = basis_size
+        self.charge_basis_size = charge_basis_size  # basis size is |n> a.k.a. number of Cooper pairs relative to the ground state of the superconducting island
 
-    def UncoupledTransmon_Dia(self, EJ, EC, ng, basis_size=15): # basis size is |n> a.k.a. number of Cooper pairs relative to the ground state of the superconducting island
+    def UncoupledTransmon_Dia(self):
         """
         Constructs Transmon Hamiltonian using DIA sparse format.
-
-        EJ: Josephson Energy
-        EC: Charging Energy
-        ng: Offset charge
-        basis_size: Dimension of the charge basis(n from -basis_size to +basis_size)
         """
-        n_basis = np.arange(-basis_size, basis_size + 1)
+        EJ = self.transmon.EJ
+        EC = self.transmon.EC
+        ng = self.transmon.ng
+        charge_basis_size = self.charge_basis_size
+
+        n_basis = np.arange(-charge_basis_size, charge_basis_size + 1)
         D = len(n_basis) # matrix dimension
 
         diag_main = 4 * EC * (n_basis - ng) ** 2 # Diagonal: Electrostatic energy 4 * Ec * (n - ng)^2 on [n, n]
@@ -137,6 +135,43 @@ class TransmonHamiltonian:
         H_dia = dia_matrix((data, offsets), shape=(D, D))
 
         return H_dia
+
+    def get_ChargeBasisOperators(self):
+        charge_basis_size = self.charge_basis_size
+        level = np.arange(-charge_basis_size, charge_basis_size+1)
+        dim = len(level)
+        # charge operator:
+        ng = self.transmon.ng
+        n = np.diag(level - ng) # takes the level - ng numbers and puts them on a diag of an otherwise empty (0) matrix
+        # phase operator:
+        e_iphi = np.zeros((dim,dim), dtype=complex)
+        for i in range(dim-1):
+            e_iphi[i,i+1] = 1.0 # TODO !!!fa pe foaie sa intelegi de ce operatorul de faza muta starea |n> în |n-1> (sau |n+1>), deci are 1 pe superdiagonală
+        e_iphi_dag = e_iphi.conj().T
+
+        cos_phi = (e_iphi + e_iphi_dag) / 2.0 # Euler's identity
+        sin_phi = (e_iphi - e_iphi_dag) / 2j
+
+        return n, cos_phi, sin_phi
+
+    def get_FockBasisOperators(self, dim):
+        H_charge_basis = self.UncoupledTransmon_Dia().toarray()
+
+        _, V = np.linalg.eigh(H_charge_basis)
+        # truncate to Fock basis:
+        V_dim = V[:,:dim] # V will have eigenvectors on each column
+        H_Fock_basis = V_dim.conj().T @ H_charge_basis @ V_dim
+
+        # a_op = np.zeros((dim,dim), dtype=complex)
+        # for n in range (1,dim): # non-zero values only under diagonal
+        #     a_op[n-1,n] = np.sqrt(n) # aproximation for H.O.
+        # a_dag_op = a_op.conj().T
+
+        n_charge_basis, _, _ = self.get_ChargeBasisOperators()
+        n_Fock_basis = V_dim.conj().T @ n_charge_basis @ V_dim # this operator generates transitions between levels
+
+        return H_Fock_basis, n_Fock_basis
+
 
 
 class Pulse:
@@ -166,11 +201,43 @@ class Pulse:
 # ----------------------------------------------------
 
     def Gaussian(self, t): # Gambetta 2011 eq 3.2 ref [35, 38]
+        # t = []
+        # if t > self.tg: envelope[t] = 0 but I think the fraction form already does that
         numerator = np.exp( - (t - self.tg * 0.5) ** 2 / (2 * (self.std_dev **2)) ) - np.exp( - self.tg ** 2 / (8 * (self.std_dev ** 2)) )
         denominator = np.sqrt(2 * np.pi * (self.std_dev ** 2)) * erf(self.tg / (np.sqrt(8) * self.std_dev)) - self.tg * np.exp( - self.tg ** 2 / (8 * (self.std_dev ** 2)) ) # erf from scipy.special
-        omega_g = self.amplitude * (numerator / denominator)
-        return omega_g
-
+        envelope = self.amplitude * (numerator / denominator)
+        return envelope
+#
+# std_dev = 1/3
+# tg = 4 * std_dev
+# amplitude = np.pi
+# t = np.linspace(0, tg, 1000)
+#
+# pulse = Pulse(tg, std_dev, amplitude)
+# omega_t = pulse.Gaussian(t)
+#
+# plt.figure(figsize=(9,9))
+# plt.plot(t, omega_t)
+# plt.show()
+#
+# def test_function():
+#
+#     std_dev = 1 / 3
+#     tg = 4 * std_dev
+#     amplitude = np.pi
+#     t = np.linspace(0, tg, 1000)
+#     pulse = Pulse(tg, std_dev, amplitude)
+#     omega_t = pulse.Gaussian(t)
+#
+#     assert pulse.Gaussian(0) == 0
+#     assert pulse.Gaussian(tg) == 0
+#
+#     area = simpson(omega_t, t)
+#     theta = 2 * np.pi * area
+#     assert  np.isclose(area, amplitude) # pulse area theorem
+#
+#     # TODO: a lot of other asserts needed, after more code is developed
+# test_function()
 
 
 
