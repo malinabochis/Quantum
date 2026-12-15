@@ -1,4 +1,7 @@
 import numpy as np
+from matplotlib import pyplot as plt
+from numpy import real
+from scipy.linalg import expm
 from scipy.signal import envelope
 
 from DRAG.domain.entities import Transmon, TransmonHamiltonian, Pulse
@@ -26,32 +29,167 @@ def get_fidelity(dim):
 
 # qubit:
 freq01 = 500.0 #GHz
-anh = -0.2 #200 MHz
+anh = - 0.2 #200 MHz
 qubit = Transmon(freq01 = freq01, anh = anh, ng=0.01)
-H, n = TransmonHamiltonian(qubit,15).get_FockBasisOperators(3) # TODO: afla daca n in baza fock este asta sau e doar diag(1 2 3 4)
+H_Fock, n_charge_Fock = TransmonHamiltonian(qubit,15).get_FockBasisOperators(5) # dim
 
 
-std_dev = 1/3 #ns
+#std_dev = 1/3 #ns
+std_dev = 1 / 3 / np.abs(anh)
 tg = 4 * std_dev #ns
 amplitude = np.pi # for X gate
 freq_drive = freq01 # in resonance with qubit
-t = np.linspace(0, tg, 1000)
+#t = np.linspace(0, tg, 1000)
 pulse = Pulse(tg, std_dev, amplitude)
 
-drive_op = n # pt fluxonium este phi_op -> coupling operator
+drive_op = n_charge_Fock # pt fluxonium este phi_op -> coupling operator
 
 def H_dynamic_at_t(H_Fock_basis, t, pulse, freq_drive, drive_op):
+    """
+    Calculates system + drive Hamiltonian in the energy basis of unperturbed system at moment t in time
+    :param H_Fock_basis:
+    :param t:
+    :param pulse:
+    :param freq_drive:
+    :param drive_op:
+    :return:
+    """
     dim = H_Fock_basis.shape[0]
     n_exc = np.diag(np.arange(dim))
-    H_drift_RWA = H_Fock_basis - freq_drive * n_exc
+    H_drift_RWA = H_Fock_basis - 2.0 * np.pi * freq_drive * n_exc
 
     if t > pulse.tg: envelope_value = 0.0
-    else: envelope_value = pulse.Gaussian(t)
+    else: envelope_value = pulse.Gaussian(t) #TODO: make this function generic for any pulse shape
 
     H_drive = 0.5 * envelope_value * drive_op #TODO: verifica ca op de drive la general, pt transmon de ex, este anvelopa * n in loc de * a+adag
     return H_drift_RWA + H_drive
 
-print(H_dynamic_at_t(H, tg/2, pulse, freq_drive, n))
+assert np.allclose(H_dynamic_at_t(H_Fock, 2*tg, pulse, freq_drive, n_charge_Fock), H_dynamic_at_t(H_Fock, 0, pulse, freq_drive, n_charge_Fock))
+
+
+def get_pure_state_evolution(psi, H_0_Fock, pulse, freq_drive, drive_op, t_steps=500): # first level is called 0
+    """
+    Calculates |Psi0(t)> and retain the values of Psi0 at each time t in an array
+    :param H_0_Fock:
+    :param pulse:
+    :param freq_drive:
+    :param drive_op:
+    :param t_steps:
+    :return:
+    """
+    dim = H_0_Fock.shape[0]
+    psi = psi[:dim] # makes sure psi and H have the same dimension
+    psi = np.asarray(psi, dtype=complex)
+    psi_evolution = []
+    dt = pulse.tg / t_steps
+    t = 0
+    while t <= int(pulse.tg + 1): # will run for a bit more than time of gate
+        t_mid = t + dt / 2
+        H_k = H_dynamic_at_t(H_0_Fock, t_mid, pulse, freq_drive, drive_op)
+        U_k = expm(-1j * H_k * dt) # at each step, evolution is calculated for dt time (unitarity is maintained only for dt time)
+        psi = U_k @ psi
+        psi_evolution.append(psi.copy())
+        t += dt
+    return psi_evolution
+
+psi0 = [1,0,0,0,0,0]
+psi0_evolution = get_pure_state_evolution(psi0, H_Fock, pulse, freq_drive, drive_op, 1000)
+# population0 = [np.abs(pop_t[0])**2 for pop_t in psi0_evolution]
+population = np.abs(psi0_evolution) ** 2
+pop0 = []
+t = 0
+for _ in population:
+    pop0.append(population[t][0])
+    t += 1
+#
+# psi1 = [0,1,0,0,0,0]
+# psi1_evolution = get_pure_state_evolution(psi1, H_Fock, pulse, freq_drive, drive_op, 1000)
+# pop = np.abs(psi1_evolution) ** 2
+# pop1 = []
+# t = 0
+# for _ in pop:
+#     pop1.append(pop[t][0])
+#     t += 1
+
+# state1 = evolution_pure_Fockstate_from_ground(H_Fock, pulse, freq_drive, drive_op, 500)
+# state2 = evolution_pure_Fockstate_from_ground(H_Fock, pulse, freq_drive, drive_op, 500)
+
+psi2 = [0,0,1,0,0,0]
+psi2_evolution = get_pure_state_evolution(psi2, H_Fock, pulse, freq_drive, drive_op, 1000)
+pop = np.abs(psi2_evolution) ** 2
+pop2 = []
+t = 0
+for _ in pop:
+    pop2.append(pop[t][0])
+    t += 1
+
+t = np.linspace(0, tg, len(population))
+plt.plot(t, pop2, label="Population |2>")
+# plt.plot(t, pop1, label="Population |1>")
+# plt.plot(t, state2, label="Populație |2>")
+plt.xlabel("t (ns)")
+plt.ylabel("population")
+plt.legend()
+plt.show()
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# rho used for unpure states...
+# def evolution_pure_Fockstate_oflevel(level, H_0_Fock, pulse, freq_drive, drive_op, t_steps=500): # first level is called 0
+#     dim = H_0_Fock.shape[0]
+#     psi0 = [0.0] * dim
+#     # psi0[level] = 1.0
+#     psi0[0] = 1.0
+#     psi0 = np.asarray(psi0, dtype=complex)
+#     rho_k = np.outer(psi0, psi0.conj().T)
+#     population = []
+#     population.append(np.diag(np.real(rho_k)))
+#     population_of_level = []
+#     dt = pulse.tg / t_steps
+#     t = dt
+#     i = 0
+#     while t <= pulse.tg:
+#         H_k = H_dynamic_at_t(H_0_Fock, t, pulse, freq_drive, drive_op)
+#         U_k = expm(-1j * H_k * dt) # this should instead be master excuation solution
+#         rho_k = U_k @ rho_k @ U_k.conj().T
+#         population.append(np.diag(np.real(rho_k))) # list of each level population for each time step
+#         population_of_level.append(population[i][level])
+#         i += 1
+#         t += dt
+#     return population_of_level
+#
+# state0 = evolution_pure_Fockstate_oflevel(0, H_Fock, pulse, freq_drive, drive_op, 500)
+# state1 = evolution_pure_Fockstate_oflevel(1, H_Fock, pulse, freq_drive, drive_op, 500)
+# state2 = evolution_pure_Fockstate_oflevel(2, H_Fock, pulse, freq_drive, drive_op, 500)
+#
+# t = np.linspace(0, tg, 500)
+# plt.plot(t, state0, label="Populație |0>")
+# plt.plot(t, state1, label="Populație |1>")
+# plt.plot(t, state2, label="Populație |2>")
+# plt.xlabel("t (ns)")
+# plt.ylabel("population")
+# plt.legend()
+# plt.show()
+
+
+
 
 
 #
@@ -73,7 +211,7 @@ print(H_dynamic_at_t(H, tg/2, pulse, freq_drive, n))
 #     rho = np.array([[1, 0], [0, 0]], dtype=complex)  # initialization
 #
 #     # RWA: H_rwa = H_drive
-#     H0_rwa = np.zeros((2, 2), dtype=complex)
+#     H0_rwa = np.zeros((3, 3), dtype=complex)
 #     for i in range(nr_steps):
 #         # Amplitudinea reală este amps[i] * max_amp
 #         H_drive = (amps[i] * max_amp) * target_op  # Hamiltonian for gates that need only one control parameter (X, Z gates)

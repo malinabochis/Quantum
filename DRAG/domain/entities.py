@@ -37,8 +37,8 @@ class Notation:
 
 class ExpData:
     def __init__(self, freq01=None, anh=None, ng=None, Cg=None, Vg=None, gate_charge_period=None, EJ=None, EC=None):
-        self.freq01 = freq01
-        self.anh = anh
+        self.freq01 = freq01 # GHz
+        self.anh = anh # GHz
         self.ng = ng
         self.Cg = Cg
         self.Vg = Vg
@@ -59,7 +59,7 @@ class Transmon:
     @property
     def EC(self):
         if self.exp_data.EC is not None: return self.exp_data.EC
-        else: return -self.exp_data.anh  # EC = -alpha
+        else: return - 2.0 * np.pi * self.exp_data.anh  # EC = - alpha
 
     @property
     def EJ(self):
@@ -67,7 +67,7 @@ class Transmon:
         else:
             freq01 = self.exp_data.freq01
             EC = self.EC
-            return ((freq01 * Constant.h_natural_units() + EC) ** 2) / (8 * EC) # h_reduced has J*s units...
+            return ((2.0 * np.pi * freq01 * Constant.h_natural_units() + EC) ** 2) / (8 * EC) # h_reduced has J*s units...
 
     @property
     def ng(self):
@@ -207,7 +207,7 @@ class Pulse:
         denominator = np.sqrt(2 * np.pi * (self.std_dev ** 2)) * erf(self.tg / (np.sqrt(8) * self.std_dev)) - self.tg * np.exp( - self.tg ** 2 / (8 * (self.std_dev ** 2)) ) # erf from scipy.special
         envelope = self.amplitude * (numerator / denominator)
         return envelope
-#
+
 # std_dev = 1/3
 # tg = 4 * std_dev
 # amplitude = np.pi
