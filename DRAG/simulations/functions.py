@@ -1,8 +1,6 @@
 import numpy as np
 from matplotlib import pyplot as plt
-from numpy import real
 from scipy.linalg import expm
-from scipy.signal import envelope
 
 from DRAG.domain.entities import Transmon, TransmonHamiltonian, Pulse
 
@@ -27,23 +25,6 @@ def get_fidelity(dim):
 
     states = [z_plus, z_minus, x_plus, x_minus, y_plus, y_minus]
 
-# qubit:
-freq01 = 500.0 #GHz
-anh = - 0.2 #200 MHz
-qubit = Transmon(freq01 = freq01, anh = anh, ng=0.01)
-H_Fock, n_charge_Fock = TransmonHamiltonian(qubit,15).get_FockBasisOperators(5) # dim
-
-
-#std_dev = 1/3 #ns
-std_dev = 1 / 3 / np.abs(anh)
-tg = 4 * std_dev #ns
-amplitude = np.pi # for X gate
-freq_drive = freq01 # in resonance with qubit
-#t = np.linspace(0, tg, 1000)
-pulse = Pulse(tg, std_dev, amplitude)
-
-drive_op = n_charge_Fock # pt fluxonium este phi_op -> coupling operator
-
 def H_dynamic_at_t(H_Fock_basis, t, pulse, freq_drive, drive_op):
     """
     Calculates system + drive Hamiltonian in the energy basis of unperturbed system at moment t in time
@@ -64,9 +45,6 @@ def H_dynamic_at_t(H_Fock_basis, t, pulse, freq_drive, drive_op):
     H_drive = 0.5 * envelope_value * drive_op #TODO: verifica ca op de drive la general, pt transmon de ex, este anvelopa * n in loc de * a+adag
     return H_drift_RWA + H_drive
 
-assert np.allclose(H_dynamic_at_t(H_Fock, 2*tg, pulse, freq_drive, n_charge_Fock), H_dynamic_at_t(H_Fock, 0, pulse, freq_drive, n_charge_Fock))
-
-
 def get_pure_state_evolution(psi, H_0_Fock, pulse, freq_drive, drive_op, t_steps=500): # first level is called 0
     """
     Calculates |Psi0(t)> and retain the values of Psi0 at each time t in an array
@@ -78,58 +56,73 @@ def get_pure_state_evolution(psi, H_0_Fock, pulse, freq_drive, drive_op, t_steps
     :return:
     """
     dim = H_0_Fock.shape[0]
-    psi = psi[:dim] # makes sure psi and H have the same dimension
-    psi = np.asarray(psi, dtype=complex)
-    psi_evolution = []
-    dt = pulse.tg / t_steps
-    t = 0
-    while t <= int(pulse.tg + 1): # will run for a bit more than time of gate
-        t_mid = t + dt / 2
+    psi = np.asarray(psi, dtype=complex).ravel()[:dim] # makes sure psi and H have the same dimension
+    psi_evolution = [psi.copy()] # initialization for state at 0 time
+    t_array = np.linspace(0.0, pulse.tg, t_steps + 1)
+    dt = t_array[1] - t_array[0] # dt = tg / t_steps
+    for i in range(t_steps):
+        t_mid = t_array[i] + dt / 2
         H_k = H_dynamic_at_t(H_0_Fock, t_mid, pulse, freq_drive, drive_op)
         U_k = expm(-1j * H_k * dt) # at each step, evolution is calculated for dt time (unitarity is maintained only for dt time)
         psi = U_k @ psi
         psi_evolution.append(psi.copy())
-        t += dt
     return psi_evolution
 
-psi0 = [1,0,0,0,0,0]
-psi0_evolution = get_pure_state_evolution(psi0, H_Fock, pulse, freq_drive, drive_op, 1000)
-# population0 = [np.abs(pop_t[0])**2 for pop_t in psi0_evolution]
-population = np.abs(psi0_evolution) ** 2
-pop0 = []
-t = 0
-for _ in population:
-    pop0.append(population[t][0])
-    t += 1
+
+# qubit:
+freq01 = 5.0 #GHz
+anh = - 0.2 #200 MHz
+qubit = Transmon(freq01 = freq01, anh = anh, ng=0.01)
+H_Fock, n_charge_Fock = TransmonHamiltonian(qubit,).get_FockBasisOperators(5) # dim
+
+#std_dev = 1/3 #ns
+std_dev = 3 / (2 * np.abs(anh))
+tg = 4 * std_dev #ns
+amplitude = np.pi # for X gate
+freq_drive = freq01 # in resonance with qubit
+#t = np.linspace(0, tg, 1000)
+pulse = Pulse(tg, std_dev, amplitude)
+
+assert np.allclose(H_dynamic_at_t(H_Fock, 2*tg, pulse, freq_drive, n_charge_Fock), H_dynamic_at_t(H_Fock, 0, pulse, freq_drive, n_charge_Fock))
+
+
+drive_op = n_charge_Fock / n_charge_Fock[0,1] # pt fluxonium este phi_op -> coupling operator
 #
-# psi1 = [0,1,0,0,0,0]
-# psi1_evolution = get_pure_state_evolution(psi1, H_Fock, pulse, freq_drive, drive_op, 1000)
-# pop = np.abs(psi1_evolution) ** 2
-# pop1 = []
+# psi0 = [1,0,0,0,0,0]
+# psi0_evolution = get_pure_state_evolution(psi0, H_Fock, pulse, freq_drive, drive_op, 1000)
+# # population0 = [np.abs(pop_t[0])**2 for pop_t in psi0_evolution]
+# population = np.abs(psi0_evolution) ** 2
+# pop0 = []
+# t = 0
+# for _ in population:
+#     pop0.append(population[t][0])
+#     t += 1
+#
+# psi2 = [0,0,1,0,0,0]
+# psi2_evolution = get_pure_state_evolution(psi2, H_Fock, pulse, freq_drive, drive_op, 1000)
+# pop = np.abs(psi2_evolution) ** 2
+# pop2 = []
 # t = 0
 # for _ in pop:
-#     pop1.append(pop[t][0])
+#     pop2.append(pop[t][0])
 #     t += 1
 
-# state1 = evolution_pure_Fockstate_from_ground(H_Fock, pulse, freq_drive, drive_op, 500)
-# state2 = evolution_pure_Fockstate_from_ground(H_Fock, pulse, freq_drive, drive_op, 500)
+psi0 = [1,0,0,0,0,0] # initially, all population is on state |0>
+psi0_evolution = get_pure_state_evolution(psi0, H_Fock, pulse, freq_drive, drive_op, 1000)
+pop_evolution = np.abs(psi0_evolution) ** 2 # dim (N,dim)
 
-psi2 = [0,0,1,0,0,0]
-psi2_evolution = get_pure_state_evolution(psi2, H_Fock, pulse, freq_drive, drive_op, 1000)
-pop = np.abs(psi2_evolution) ** 2
-pop2 = []
-t = 0
-for _ in pop:
-    pop2.append(pop[t][0])
-    t += 1
+pop0 = pop_evolution[:,0]
+pop1 = pop_evolution[:,1]
+pop2 = pop_evolution[:,2]
 
-t = np.linspace(0, tg, len(population))
-plt.plot(t, pop2, label="Population |2>")
-# plt.plot(t, pop1, label="Population |1>")
-# plt.plot(t, state2, label="Populație |2>")
+t = np.linspace(0, tg, len(pop0))
+plt.plot(t, pop0, label="|0>")
+plt.plot(t, pop1, label="|1>")
+plt.plot(t, pop2, label="|2>")
 plt.xlabel("t (ns)")
 plt.ylabel("population")
 plt.legend()
+plt.title("t = 4 * std, std = 3 / (2anh)")
 plt.show()
 
 
